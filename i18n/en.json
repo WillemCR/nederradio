@@ -7,7 +7,7 @@
   "connecting": "Connecting…",
   "playing": "Playing",
   "streamError": "This station is unavailable",
-  "ownError": "Nothing to play: check the folder or text file of this station",
+  "ownError": "No address to play: check the text file of this station",
   "commandError": "The player did not respond",
   "volume": "Volume %1",
   "search": "Search stations…",

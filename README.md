@@ -2,11 +2,11 @@
 
 Dutch radio in the [Omarchy](https://omarchy.org) bar. Pick a station, see what is on, set the volume, keep favourites.
 
-*Nederlandse radio in de balk van Omarchy: kies een zender, zie wat er speelt, of maak een eigen zender van je mappen met muziek.*
+*Nederlandse radio in de balk van Omarchy: kies een zender, zie wat er speelt, en voeg zelf zenders toe.*
 
-14 popular Dutch stations, and more for metal, country, rock, pop, hardstyle, techno, rap and R&B, and comedy and talk. [One command](#npo-radio-2-radio-538-and-20-more) adds NPO Radio 2, Radio 538 and 20 others. And your own stations, made from a stream address or from folders with music. No account, no ads of its own, and nothing runs in the background while the radio is off. In English and Dutch, following the language of Omarchy.
+14 popular Dutch stations, and more for metal, country, rock, pop, hardstyle, techno, rap and R&B, and comedy and talk. [One command](#npo-radio-2-radio-538-and-20-more) adds NPO Radio 2, Radio 538 and 20 others. And any other station, when you have the address of its stream. No account, no ads of its own, and nothing runs in the background while the radio is off. In English and Dutch, following the language of Omarchy.
 
-![The radio in the bar, with the popup open: Arrow Classic Rock is playing, and two stations of your own are above the popular ones](preview.png)
+![The radio in the bar, with the popup open: Arrow Classic Rock is playing, and a station that was added is above the popular ones](preview.png)
 
 ## Install
 
@@ -14,7 +14,7 @@ Dutch radio in the [Omarchy](https://omarchy.org) bar. Pick a station, see what 
 omarchy plugin add https://github.com/WillemCR/nederradio.git --enable
 ```
 
-It needs an up-to-date Omarchy 4 (tested on 4.6.1 with mpv 0.42), and nothing that Omarchy does not already ship (mpv, ffmpeg, jq, socat, xdg-user-dirs).
+It needs an up-to-date Omarchy 4 (tested on 4.6.1 with mpv 0.42), and nothing that Omarchy does not already ship (mpv, jq, socat, curl).
 
 For the media keys and Omarchy's media widget, add the MPRIS plugin of mpv:
 
@@ -33,7 +33,7 @@ omarchy plugin remove willemcr.nederradio
 
 Stop the radio before you disable or remove the plugin: the player is a process of its own, so that it survives a restart of the shell. If it is still playing afterwards, `pkill -f nederradio/mpv.sock` ends it.
 
-Removing the plugin leaves your settings in `~/.local/state/nederradio` and your own stations where they are.
+Removing the plugin leaves your settings in `~/.local/state/nederradio` and the stations you added in `~/.config/nederradio`.
 
 ## Controls
 
@@ -54,7 +54,7 @@ In the popup:
 
 Radio is live, so there is no pause: stop and play again. The play/pause media key does the same: after a pause you hear what is on now.
 
-Favourites are at the top of the list; a new one goes there the next time you open the popup.
+Favourites are at the top of the list.
 
 Under the station name is the song, when the station sends one. News, ad breaks and slogans are left out where they can be told apart. Some stations send the name of the programme instead, or nothing.
 
@@ -82,7 +82,7 @@ It leaves files that are already there alone. To remove a station, delete its te
 
 You can add any station when you have the address of its stream:
 
-1. Make a folder `NederRadio` in your music folder. That is `~/Music/NederRadio`, or `~/Muziek/NederRadio` on a Dutch system; `xdg-user-dir MUSIC` prints yours.
+1. Make a folder `~/.config/nederradio`.
 2. Put a text file in it with the name of the station, such as `My Station.txt`.
 3. Put the address in the file, and nothing else:
 
@@ -94,41 +94,8 @@ The station is under "My stations" the next time you open the popup, and works l
 
 You can look up addresses at [radio-browser.info](https://www.radio-browser.info).
 
-- The address starts with `http://` or `https://`, in small letters. It has to be the only line, apart from empty lines and lines that start with `#`. One file is one station, and at most 4 kB.
+- The address starts with `http://` or `https://`, in small letters. It has to be the only line, apart from empty lines and lines that start with `#`. One file is one station, and at most 4 kB. Up to 500 files count.
 - It has to be the stream itself. The address of a web page or of a playlist (`.m3u`, `.m3u8`, `.pls`) does not play. A `.m3u` or `.pls` file is text, and often has the address of the stream in it.
-
-## Make your own station from music
-
-Put a folder with music in that same `NederRadio` folder. The folder is the station, and its name is the name:
-
-```
-~/Music/NederRadio/Mijn Cabaret/
-    Hans Teeuwen - Hard en Zielig/     an album: plays in order
-    Herman Finkers - EHBO/CD1, CD2     one album too
-    a loose track.mp3                  plays on its own
-    jingles/                           optional: one between albums and loose tracks
-```
-
-Or list folders from anywhere on your computer in a text file, `~/Music/NederRadio/Mijn Cabaret.txt`, one per line:
-
-```
-# Mijn Cabaret
-~/Music/Youp van 't Hek
-/mnt/nas/cabaret/Hans Teeuwen
-~/Music/jingles
-```
-
-It works like radio: you tune in somewhere halfway, and it goes on for ever, with everything once before anything comes back. There is no skipping. Stop and play tunes in anew; after a pause with a media key it continues.
-
-- Every folder that holds music is an album, however deep it is. Albums are shuffled and play in order: by the numbers in the tags, or else by file name. A folder with more than 200 files is taken for loose tracks.
-- The line `shuffle: tracks` in the text file mixes all tracks instead.
-- In the text file, a path can also be relative to the `NederRadio` folder. A folder that is missing is left out, and so is one on a network disk that does not answer within 8 seconds.
-- When a folder and a text file have the same name, the text file is the station.
-- Up to 500 folders and text files count, and up to about 100,000 tracks in a station.
-- Links inside the folders are not followed. Name the folder in a text file instead.
-- It plays mp3, flac, ogg, opus, m4a, m4b, aac, wma, wav, aiff, ape and wv. Files that are damaged or copy-protected are skipped. When a disk stops answering, the station goes on with what it can still read, or stops with an error within about a minute. Start it again when the disk is back.
-
-Your files are only read, and nothing about them leaves your computer.
 
 ## Keyboard shortcuts
 
@@ -155,10 +122,10 @@ nederradio list                 the stations as JSON
 nederradio status               what is on, as one JSON line
 nederradio play <id>            start a station or switch to it
 nederradio stop
-nederradio toggle               stop, or play the last station
+nederradio toggle [id]          stop, or play this station or else the last one
 nederradio next | prev          the neighbouring station
 nederradio volume <N|+N|-N>     0-100
-nederradio favorite <id>        add or remove a favourite
+nederradio favorite <id>...     add or remove favourites
 nederradio check                decode a few seconds of every stream, without sound
 nederradio more                 look up 22 more stations and add them to My stations
 ```
@@ -177,9 +144,9 @@ Not all of the built-in stations are Dutch. German: ROCK ANTENNE Heavy Metal, CO
 
 ## Network use
 
-NederRadio connects to the station you play, and to nothing else. That goes for a station you added by its address too. The one exception is `nederradio more`, which asks radio-browser.info for 22 addresses, only when you run it. Stations made from folders use no network, unless the folders are on a network disk. The broadcaster sees your IP address, as with any web radio. Song titles come with the stream. `nederradio check` connects to every built-in stream once, and only when you run it.
+NederRadio connects to the station you play, and to nothing else. That goes for a station you added by its address too. The one exception is `nederradio more`, which asks radio-browser.info for 22 addresses, only when you run it. The broadcaster sees your IP address, as with any web radio. Song titles come with the stream. `nederradio check` connects to every built-in stream once, and only when you run it.
 
-The last station, the volume and the favourites are saved in `~/.local/state/nederradio/state.json`.
+The last station, the volume and the favourites are saved in `~/.local/state/nederradio/state.json`. When that file is damaged, it is kept as `state.json.damaged` and a new one is started.
 
 ## Not affiliated
 

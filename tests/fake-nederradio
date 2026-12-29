@@ -13,11 +13,10 @@ case $1 in
   play) [[ $2 != broken ]] || exit 1
         change --arg id "$2" '.state = "connecting" | .station = $id | .last = $id | .title = null' ;;
   stop) change '.state = "stopped" | .station = null | .title = null' ;;
-  toggle) change 'if .state == "playing" or .state == "connecting" then .state = "stopped" | .station = null
-          else .state = "connecting" | .last //= "test-radio-1" | .station = .last end | .title = null' ;;
-  next | prev) change '.state = "playing" | .station = "test-radio-1" | .last = "test-radio-1"' ;;
+  toggle) change --arg id "${2:-}" 'if .state == "playing" or .state == "connecting" then .state = "stopped" | .station = null
+          else .state = "connecting" | .last = ([$id, .last, "test-radio-1"] | map(select(. != null and . != ""))[0]) | .station = .last end | .title = null' ;;
   volume) sleep 0.1; change --argjson volume "$2" '.volume = $volume' ;;
-  favorite) change --arg id "$2" '.favorites |= if index($id) then . - [$id] else . + [$id] end' ;;
+  favorite) change '.favorites |= reduce $ARGS.positional[] as $id (.; if index($id) then . - [$id] else . + [$id] end)' --args "${@:2}" ;;
   hang) sleep 60 ;; # not a real command
   flood) head -c "$2" /dev/zero ;; # not a real command
   test-set) change --argjson new "$2" '. + $new' ;; # not a real command

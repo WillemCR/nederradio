@@ -78,7 +78,7 @@ TestCase {
     onLoaded: {
       item.bar = hostBar
       item.radio.cli = test.cli
-      item.radio.refresh()
+      item.radio.changedOutside()
       item.radio.refreshStations()
     }
   }

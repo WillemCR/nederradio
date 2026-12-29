@@ -29,6 +29,18 @@ is 'no player after stop' 0 "$(count_players)"
 is 'toggle plays the last station' markup "$(get .station)"
 "$RADIO" toggle
 is 'toggle stops' stopped "$(get .state)"
+"$RADIO" toggle song
+is 'toggle with a station plays that one' song "$(get .station)"
+"$RADIO" stop
+"$RADIO" toggle gone
+is 'or the last one when it is gone' song "$(get .station)"
+"$RADIO" stop
+rm "$STATE_FILE"
+"$RADIO" favorite gone 2>/dev/null
+is 'an unknown favourite, whatever it looks like' 'nederradio: unknown station: --gone' "$("$RADIO" favorite --gone 2>&1)"
+is 'saves nothing' 1 "$([[ -e $STATE_FILE ]]; echo $?)"
+"$RADIO" play markup
+"$RADIO" stop
 "$RADIO" play nonsense 2>/dev/null
 is 'unknown station is refused' 1 $?
 "$RADIO" play '../x"; id' 2>/dev/null

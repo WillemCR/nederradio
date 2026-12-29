@@ -7,7 +7,7 @@
   "connecting": "Verbinden…",
   "playing": "Speelt nu",
   "streamError": "Deze zender is nu niet af te spelen",
-  "ownError": "Niets af te spelen: controleer de map of het tekstbestand",
+  "ownError": "Geen adres om af te spelen: controleer het tekstbestand",
   "commandError": "De speler reageert niet",
   "volume": "Volume %1",
   "search": "Zoek een zender…",

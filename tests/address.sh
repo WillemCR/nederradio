@@ -2,8 +2,7 @@
 # Own stations from a stream address: a text file with one http(s) address in it.
 
 source "$(dirname "$0")/lib.sh"
-mkdir -p "$OWN" "$WORK/album"
-ffmpeg -loglevel error -f lavfi -i sine=duration=60 -b:a 64k "$WORK/album/tone.mp3"
+mkdir -p "$OWN"
 
 text() { printf -- "$2" "${@:3}" >"$OWN/$1.txt"; } # name, format, arguments
 url_of() { "$RADIO" list | jq -r --arg name "$1" '.[] | select(.group == "own" and .name == $name) | .url'; }
@@ -12,16 +11,14 @@ plays() { # name, title
   is "$1: plays" "playing $(own_id "$1")" "$(wait_for .state playing 5) $(get .station)"
   is "$1: its title" "$2" "$(wait_for .title "$2" 5)"
 }
-refused() { # name, start of the message
+refused() { # name
   local message
   message=$("$RADIO" play "$(own_id "$1")" 2>&1)
   is "$1: refused" 1 $?
-  is "$1: tells why" "nederradio: $2 for $1, see $OWN" "$message"
+  is "$1: tells why" "nederradio: an http(s) address has to be the only line in the text file for $1, see $OWN" "$message"
   is "$1: is an error, without a player" "error $(own_id "$1") 0" "$(get .state) $(get .station) $(count_players)"
   is "$1: no address in the list" null "$(url_of "$1")"
 }
-one_address='an http(s) address has to be the only line in the text file'
-no_music='no music found'
 
 echo '# list and status'
 text Plain '%s\n' "$BASE/later"
@@ -62,14 +59,14 @@ is 'a slogan with the name the station gives itself' null "$(get '.title | tojso
 rm "$OWN"/{Artist,'Any name'}.txt
 
 echo '# not one address'
-text Mix '%s\n%s\n' "$BASE/song" "$WORK/album"
-text 'Mix turned' '%s\n%s\n' "$WORK/album" "$BASE/song"
+text Mix '%s\n%s\n' "$BASE/song" "$WORK"
+text Folder '%s\n' "$WORK"
+text Blank '# only a comment\n'
+text Nothing ''
 text Two '%s\n%s\n' "$BASE/song" "$BASE/latin"
-text Shuffled '%s\nshuffle: tracks\n' "$BASE/song"
-text File 'file://%s/album/tone.mp3\n' "$WORK"
-text 'File and folder' 'file://%s/album\n%s\n' "$WORK" "$WORK/album"
+text File 'file://%s\n' "$NEDERRADIO_STATIONS"
 text Lavfi 'lavfi://sine\n'
-text Edl 'edl://%s/album/tone.mp3\n' "$WORK"
+text Edl 'edl://%s\n' "$NEDERRADIO_STATIONS"
 text Rtmp 'rtmp://127.0.0.1/x\n'
 text Upper 'HTTP%s\n' "${BASE#http}"
 text Words '%s and more\n' "$BASE/song"
@@ -83,15 +80,12 @@ text Bare 'https://\n'
 text Long '%s/%s\n' "$BASE/song" "$(printf 'x%.0s' {1..2000})"
 text 'Very long' '%s/%s\n' "$BASE/song" "$(head -c 300000 /dev/zero | tr '\0' x)"
 before="$(asked song) $(asked latin)"
-for name in Mix 'Mix turned' Two Shuffled File 'File and folder' Lavfi Edl Rtmp Upper Words Escape Zero 'Zero last' Return Unicode Bytes Bare Long 'Very long'; do
-  refused "$name" "$one_address"
-done
 text Dash '--script=%s\n' "$BASE/song"
 text "Dash first" '-%s\n' "$BASE/song"
 text Control '\1%s\n' "$BASE/song"
 text Host 'example.com/stream\n'
-for name in Dash 'Dash first' Control Host; do
-  refused "$name" "$no_music"
+for name in Mix Folder Blank Nothing Two File Lavfi Edl Rtmp Upper Words Escape Zero 'Zero last' Return Unicode Bytes Bare Long 'Very long' Dash 'Dash first' Control Host; do
+  refused "$name"
 done
 is 'the server was not asked' "$before" "$(asked song) $(asked latin)"
 { head -c 60000 /dev/zero | tr '\0' ' '; echo x; } >"$OWN/Spaces.txt"
@@ -115,12 +109,16 @@ is 'short drop: reconnected' '2 playing' "$(asked drop) $(wait_for .state playin
 rm "$OWN"/*.txt
 
 echo '# favourites, next and prev'
-mkdir "$OWN/B folder"
-cp "$WORK/album/tone.mp3" "$OWN/B folder"
+mkdir "$OWN/A folder"
+ln -s "$WORK/nowhere" "$OWN/A link.txt"
+text .hidden '%s\n' "$BASE/song"
+echo "$BASE/song" >"$OWN/notes.md"
+echo "$BASE/markup" >"$WORK/elsewhere"
+ln -s "$WORK/elsewhere" "$OWN/b stream.TXT" # as dotfiles often are
 text 'A stream' '%s\n' "$BASE/song"
 text 'C stream' '%s\n' "$BASE/latin"
-a=$(own_id 'A stream') b=$(own_id 'B folder') c=$(own_id 'C stream')
-is 'sorted by name among the folders' "$a $b $c song" "$("$RADIO" list | jq -r '[.[:4][].id] | join(" ")')"
+a=$(own_id 'A stream') b=$(own_id 'b stream') c=$(own_id 'C stream')
+is 'text files only, sorted by name' "$a $b $c song" "$("$RADIO" list | jq -r '[.[:4][].id] | join(" ")')"
 "$RADIO" favorite "$c"
 "$RADIO" favorite song
 is 'favourite' "[\"$c\",\"song\"]" "$(get '.favorites | tojson')"
@@ -150,12 +148,43 @@ mpv_property pause false >/dev/null
 is 'resumed' 'playing' "$(wait_for .state playing 5)"
 is 'live: asks the server again' $((before + 1)) "$(asked latin)"
 
-echo '# with other stations'
-text 'B folder' '%s\n' "$BASE/song"
-is 'of a folder and a text file with one name, the text file' "$b $BASE/song" "$(own_id 'B folder') $(url_of 'B folder')"
-text Folders '%s\n' "$WORK/album"
-"$RADIO" play "$(own_id Folders)"
-is 'folders in a text file still play' 'playing tone' "$(wait_for .state playing 5) $(wait_for .title tone 3)"
+echo '# strange names'
+rm -r "$OWN" && mkdir "$OWN"
+for name in $'-rf $(touch pwned) `touch pwned` ${path} "q" \'s\' ; % \\ * \e[31m\n\u202eEvil\xe9' '--ao=pulse' $'new\nline' '%41 ${path} %n' ' space ' '*' '"' '日本語' 'http:' $'latin-\xe9'; do
+  echo "$BASE/later" >"$OWN/$name.txt"
+done
+own() { "$RADIO" list | jq -c "[.[] | select(.group == \"own\")] | $1"; }
+is 'all there' 10 "$(own length)"
+is 'ids are safe and unique' true "$(own 'all(.[].id; test("^[a-z0-9-]{1,40}$")) and (map(.id) | length == (unique | length))')"
+is 'names are clean' true "$(own 'all(.[].name; test("[\\p{Cc}\\p{Cf}]") | not)')"
+ids=$(own 'map(.id) | sort')
+text AAA '%s\n' "$BASE/song"
+is 'an id does not depend on the other stations' "$ids" "$(own 'map(select(.name != "AAA").id) | sort')"
+wrong=''
+for id in $(jq -r '.[]' <<<"$ids"); do
+  "$RADIO" play "$id"
+  [[ $(wait_for .state playing 5) == playing ]] || wrong+=" $id"
+done
+is 'each of them plays' '' "$wrong"
+is 'and none runs' '' "$(find "$WORK" . -maxdepth 3 -name pwned)"
+
+echo '# the folder is away for a while'
+id=$(own_id AAA)
+"$RADIO" favorite "$id"
+"$RADIO" play "$id"
+"$RADIO" stop
+mv "$OWN" "$OWN.away"
+is 'nothing to go back to' null "$(get .last)"
+"$RADIO" play "$id" 2>/dev/null
+is 'and unknown' 1 $?
+"$RADIO" volume 40
+"$RADIO" toggle
+is 'toggle then takes the first stream' song "$(get .station)"
+"$RADIO" stop
+mv "$OWN.away" "$OWN"
+is 'back, and still a favourite' true "$("$RADIO" status | jq --arg id "$id" '.favorites | index([$id]) != null')"
+
+echo '# check'
 jq '[.[] | select(.id == "song")]' "$NEDERRADIO_STATIONS" >"$WORK/good.json"
 text 'A stream' '%s\n' "$BASE/missing"
 is 'check leaves own stations alone' ' 0' "$(NEDERRADIO_STATIONS=$WORK/good.json "$RADIO" check) $?"

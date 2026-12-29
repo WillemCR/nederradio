@@ -16,18 +16,20 @@ Panel {
   property string query: ""
   // The highlighted row; -1 until the keyboard or the mouse reaches the list.
   property int selectedIndex: -1
+  property string selectedId: ""
+  onSelectedIndexChanged: selectedId = selectedIndex >= 0 ? rows[selectedIndex].id : ""
   property real wheelAccumulator: 0
 
-  // The favourites on top are those of when the popup opened. A row stays where it
-  // is when its star is clicked, so a second click undoes the first.
-  property var topFavorites: []
+  // Text, because that only counts as changed when it is: every new song title comes
+  // with a new list of favourites, and new rows are made from scratch.
+  readonly property string favorites: radio.status.favorites.join(" ")
   // Not "popular": that is no genre, and looking for pop would find it.
   readonly property var genres: {
     var titles = {}
     Model.GROUPS.forEach(function(group) { if (group !== "popular") titles[group] = strings.t("group." + group) })
     return titles
   }
-  readonly property var rows: Model.rows(radio.stations, topFavorites, query, genres)
+  readonly property var rows: Model.rows(radio.stations, favorites.split(" "), query, genres)
   readonly property string stateText: radio.failed ? strings.t(radio.current && !radio.current.url ? "ownError" : "streamError")
     : radio.commandFailed ? strings.t("commandError")
     : radio.connecting ? strings.t("connecting")
@@ -62,7 +64,6 @@ Panel {
   }
 
   onOpenedChanged: if (opened) {
-    topFavorites = radio.status.favorites
     query = ""
     selectedIndex = -1
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.reset() })
@@ -84,7 +85,19 @@ Panel {
     select(text.trim() !== "" && rows.length > 0 ? 0 : -1)
   }
 
-  onRowsChanged: if (selectedIndex >= rows.length) selectedIndex = rows.length - 1
+  // The highlight stays on its station when favourites move, whoever moved them.
+  onRowsChanged: {
+    var id = selectedId
+    if (id !== "") selectedIndex = rows.findIndex(function(row) { return row.id === id })
+  }
+
+  // The station moves to or from the top of the list. The keyboard goes along with it,
+  // and for the mouse the rest of the list stays where it is.
+  function favorite(id, byKey) {
+    if (!byKey) selectedIndex = -1
+    panel.loadedContent.keepPlace(id, function() { radio.favorite(id) })
+    if (byKey) panel.loadedContent.reveal(selectedIndex)
+  }
 
   function handleKey(event) {
     var key = Util.readingKey(event)
@@ -100,7 +113,7 @@ Panel {
     else if (key === Qt.Key_Left) radio.changeVolume(radio.status.volume - 5)
     else if (key === Qt.Key_Return || key === Qt.Key_Enter) { if (pressed && selectedIndex >= 0) radio.play(rows[selectedIndex].id) }
     else if (key === Qt.Key_Space && query === "") { if (pressed) radio.toggle() }
-    else if (key === Qt.Key_D && event.modifiers === Qt.ControlModifier) { if (pressed && selectedIndex >= 0) radio.favorite(rows[selectedIndex].id) }
+    else if (key === Qt.Key_D && event.modifiers === Qt.ControlModifier) { if (pressed && selectedIndex >= 0) favorite(rows[selectedIndex].id, true) }
     else return
     event.accepted = true
   }
@@ -162,6 +175,24 @@ Panel {
         searchField.text = ""
         list.contentY = 0
         pointerGate.reset()
+      }
+
+      // Runs `change`, after which the first station in sight is where it was. Not at the
+      // top of the list: there a new favourite should show. `moving` is what goes away.
+      function keepPlace(moving, change) {
+        var from = list.contentY
+        var at = from <= 0 ? -1 : root.rows.findIndex(function(row, i) {
+          var item = stationRows.itemAt(i)
+          return row.id !== moving && item.y + item.rowTop >= from
+        })
+        var id = at < 0 ? "" : root.rows[at].id
+        var offset = at < 0 ? 0 : stationRows.itemAt(at).y + stationRows.itemAt(at).rowTop - from
+        change()
+        for (var i = 0; i < stationRows.count; i++) stationRows.itemAt(i).forceLayout()
+        stationColumn.forceLayout()
+        if (at < 0) return
+        var item = stationRows.itemAt(root.rows.findIndex(function(row) { return row.id === id }))
+        list.contentY = Math.max(0, Math.min(list.contentHeight - list.height, item.y + item.rowTop - offset))
       }
 
       function reveal(index) {
@@ -482,7 +513,7 @@ Panel {
         foreground: root.bar.foreground
         opacity: station.favorite || station.selected ? 1 : 0.35
         fontFamily: root.bar.fontFamily
-        onClicked: radio.favorite(station.modelData.id)
+        onClicked: root.favorite(station.modelData.id, false)
       }
     }
   }

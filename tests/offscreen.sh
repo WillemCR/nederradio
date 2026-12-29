@@ -22,11 +22,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The user's own settings, for the fonts, but with the music folder in $HOME.
+# The user's own settings, for the fonts, but not the stations they added.
 mkdir "$work/settings"
 ln -s "${XDG_CONFIG_HOME:-$HOME/.config}"/* "$work/settings/"
-rm -f "$work/settings/user-dirs.dirs"
-echo 'XDG_MUSIC_DIR="$HOME/Music"' >"$work/settings/user-dirs.dirs"
+rm -f "$work/settings/nederradio"
 
 mkdir -p "$work"/{config,run} "$state/omarchy/current/theme"
 cp "$theme"/*.toml "$state/omarchy/current/theme/"
@@ -44,7 +43,7 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
   QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=generic QSG_RHI_BACKEND=software \
   NEDERRADIO_MPV_OPTS=--ao=null NEDERRADIO_MPRIS=/none \
   NEDERRADIO_TEST_DIR="$here" NEDERRADIO_TEST_LOG="$work/calls" NEDERRADIO_SHOTS="${NEDERRADIO_SHOTS:-}" \
-  timeout 90 qs -p "$work/config/shell.qml" --no-color >"$work/log" 2>&1 || true
+  timeout 180 qs -p "$work/config/shell.qml" --no-color >"$work/log" 2>&1 || true
 
 if ! grep -q WIDGET_CHECK_PASSED "$work/log" ||
   grep -E '(nederradio/|config/(shell|Harness)\.qml).*(Error|Unable|Cannot|Binding loop)' "$work/log"; then

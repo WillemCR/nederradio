@@ -12,7 +12,7 @@ ok() { # what, command...
 }
 
 groups=$(grep -oP '^var GROUPS = \K.*' Model.js)
-streams=$(jq -c '. - ["own"]' <<<"$groups") # own stations are in the user's music folder
+streams=$(jq -c '. - ["own"]' <<<"$groups") # those are text files of the user
 ok 'stations: complete and valid' jq -e --argjson groups "$streams" '
   all(.[]; keys == ["group", "id", "name", "url"]
     and (.id | test("^[a-z0-9-]{1,40}$"))

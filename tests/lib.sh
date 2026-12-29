@@ -1,6 +1,6 @@
-# Sourced by cli.sh, streams.sh, own.sh, address.sh, more.sh, limits.sh and mpris.sh: bin/nederradio on local streams. Silent
-# (--ao=null), off the session bus, and with its own state and runtime
-# directories, so a radio that is already playing is left alone.
+# Sourced by cli.sh, streams.sh, address.sh, more.sh, limits.sh and mpris.sh: bin/nederradio on local streams. Silent
+# (--ao=null), off the session bus, and with its own config, state and
+# runtime directories, so a radio that is already playing is left alone.
 # Needs ffmpeg and python3 on top of what nederradio itself needs.
 
 set -uo pipefail
@@ -11,11 +11,8 @@ export XDG_STATE_HOME=$WORK/state XDG_RUNTIME_DIR=$WORK/run
 export NEDERRADIO_STATIONS=$WORK/stations.json NEDERRADIO_MPV_OPTS=--ao=null
 export NEDERRADIO_MPRIS=$WORK/none DBUS_SESSION_BUS_ADDRESS=unix:path=$WORK/bus
 mkdir "$XDG_RUNTIME_DIR"
-# Own stations are looked for in the music folder of the desktop, so that moves too.
 export XDG_CONFIG_HOME=$WORK/config
-OWN=$WORK/Music/NederRadio
-mkdir "$XDG_CONFIG_HOME"
-echo "XDG_MUSIC_DIR=\"$WORK/Music\"" >"$XDG_CONFIG_HOME/user-dirs.dirs"
+OWN=$XDG_CONFIG_HOME/nederradio
 
 STATE_FILE=$XDG_STATE_HOME/nederradio/state.json
 SERVERS=()

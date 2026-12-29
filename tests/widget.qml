@@ -66,7 +66,7 @@ ShellRoot {
       is("stop ran", function() { return called("stop") === 1 })
       wait(300)
       mouseClick(button, 5, 5, Qt.RightButton)
-      is("right click starts again", function() { return called("toggle") === 1 && radio.status.station === "radio-noord-holland-het-nieuws-en-de-muz" })
+      is("right click starts again", function() { return called("toggle radio-noord-holland-het-nieuws-en-de-muz") === 1 && radio.status.station === "radio-noord-holland-het-nieuws-en-de-muz" })
       outside({ state: "playing", title: longTitle })
 
       // The popup.
@@ -125,11 +125,12 @@ ShellRoot {
       shot(popup, "popup-search")
       keyClick(Qt.Key_Down)
       keyClick(Qt.Key_D, Qt.ControlModifier)
-      is("Ctrl+D adds a favourite", function() { return radio.status.favorites.indexOf("radio-10") === 2 })
+      compare(widget.rows[0].id + widget.selectedIndex, "radio-100", "Ctrl+D moves a station to the top at once, and the cursor with it")
+      is("as a favourite", function() { return called("favorite radio-10") === 1 && !radio.statusOutdated && radio.status.favorites.indexOf("radio-10") === 2 })
       compare(search.text, "radio1", "without typing")
-      compare(widget.rows[1].id, "radio-10", "in its place")
       keyClick(Qt.Key_D, Qt.ControlModifier)
-      is("and removes it", function() { return radio.status.favorites.length === 2 && widget.selectedIndex === 1 })
+      compare(widget.rows[1].id + widget.selectedIndex, "radio-101", "and back")
+      is("no favourite", function() { return called("favorite radio-10") === 2 && !radio.statusOutdated && radio.status.favorites.length === 2 })
       search.text = "omrop fryslan"
       compare(widget.rows.length, 1, "accents do not matter")
       search.text = "tech"
@@ -145,19 +146,41 @@ ShellRoot {
       search.text = ""
       wait(100)
 
-      // Mouse: a star far down the list leaves the list where it is.
+      // Twice Ctrl+D while something else runs: the highlight stays on its station.
+      widget.select(0)
+      radio.changeVolume(radio.status.volume + 5)
+      for (i = 0; i < 2; i++) widget.handleKey({ key: Qt.Key_D, modifiers: Qt.ControlModifier, isAutoRepeat: false })
+      is("nothing changed", function() { return !radio.statusOutdated && radio.queue.length === 0 && radio.status.favorites.join() === "qmusic,test-klassiek" })
+      compare(widget.rows[widget.selectedIndex].id, "qmusic", "the same station is highlighted")
+      radio.changeVolume(radio.status.volume - 5)
+
+      // Mouse: with a click on a star far down the list the station goes to the top,
+      // and the others in sight stay where they are.
+      function top(id) { return findChild(popup, "station-" + id).mapToItem(list, 0, 0).y }
       list.contentY = 300
-      var star = findChild(popup, "star-omroep-brabant")
-      mouseClick(star)
-      var at = star.mapToItem(popup, star.width / 2, star.height / 2)
-      is("a click on the star", function() { return called("favorite omroep-brabant") === 1 && findChild(popup, "station-omroep-brabant").parent.favorite })
-      compare(list.contentY, 300, "keeps the scroll position")
-      verify(called("play omroep-brabant") === 0, "and does not play")
-      mouseClick(popup, at.x, at.y)
-      is("a second click there undoes it", function() { return called("favorite omroep-brabant") === 2 && radio.status.favorites.join() === "qmusic,test-klassiek" })
-      mouseClick(popup, at.x, at.y)
-      is("and a third", function() { return radio.status.favorites.length === 3 })
+      wait(100)
+      var next = widget.rows[widget.rows.findIndex(function(r) { return r.id === "omroep-brabant" }) - 1].id, was = top(next)
+      mouseClick(findChild(popup, "star-omroep-brabant"))
+      compare(widget.rows[2].id, "omroep-brabant", "a click on the star shows at once")
+      is("and lands", function() { return called("favorite omroep-brabant") === 1 && !radio.statusOutdated && radio.status.favorites.length === 3 })
+      wait(100)
+      compare(top(next), was, "the row above it did not move")
+      verify(list.contentY > 300 && called("play omroep-brabant") === 0, "and nothing plays")
+      shot(popup, "popup-new-favourite")
+      is("the other monitor has it too", function() { return other.rows[2].id === "omroep-brabant" })
+      outside({ favorites: ["qmusic"] })
+      is("a favourite removed outside goes at once", function() { return widget.rows[1].section !== "" && radio.status.favorites.length === 1 })
+      outside({ favorites: ["qmusic", "test-klassiek", "omroep-brabant"] })
+      is("and is back", function() { return widget.rows[2].id === "omroep-brabant" })
       list.contentY = 0
+      wait(100)
+      mouseClick(findChild(popup, "star-omroep-brabant"))
+      wait(100)
+      verify(widget.rows[2].section !== "" && list.contentY === 0, "a click on a star at the top removes it there")
+      mouseClick(findChild(popup, "star-omroep-brabant"))
+      is("twice changes nothing", function() { return !radio.statusOutdated && radio.queue.length === 0 && radio.status.favorites.length >= 2 })
+      outside({ favorites: ["qmusic", "test-klassiek", "omroep-brabant"] })
+      is("three again", function() { return radio.status.favorites.length === 3 })
       var slider = findChild(popup, "volumeSlider")
       mousePress(slider, slider.width / 4, slider.height / 2)
       for (i = 0; i < 20; i++) mouseMove(slider, slider.width / 4 + i * 5, slider.height / 2)
@@ -191,10 +214,55 @@ ShellRoot {
       ids.forEach(function(id) { radio.play(id) })
       is("the last click wins", function() { return called("play slam") === 1 && !radio.statusOutdated && radio.status.station === "slam" })
       compare(calls.text.split("\nplay ").length, plays + 2, "stations in between are skipped")
+
+      // Everything at once, while a command runs: what waits stays short, and what was
+      // asked for last is what happens.
+      var all = radio.stations.map(function(s) { return s.id }), starred = radio.status.favorites
+      function playCount() { return calls.text.split("\nplay ").length }
+      function settled() { return !radio.statusOutdated && radio.queue.length === 0 }
+      before = playCount()
+      var from = all.indexOf("slam")
+      for (i = 0; i < 100; i++) other.radio.next()
+      for (i = 0; i < 53; i++) radio.prev()
+      verify(radio.queue.length <= 1, "many times next is one command")
+      is("and lands on the right station", function() { return settled() && radio.status.station === all[(from + 47) % all.length] })
+      compare(playCount(), before + 2, "without starting those in between")
+      radio.changeVolume(41)
+      for (i = 0; i < 51; i++) radio.favorite("joe")
+      verify(radio.queue.length === 1, "a star clicked again and again is one command or none")
+      radio.favorite("joe")
+      is("and an even number changes nothing", function() { return settled() && called("favorite joe") === 0 && radio.status.favorites.join() === starred.join() })
+      radio.changeVolume(42)
+      radio.changeVolume(43)
+      radio.play("sky-radio")
+      var most = 0
+      // Not more: the rows that go away stay in memory until this function waits.
+      for (var clicks = 0; clicks < 5; clicks++) all.forEach(function(id) { radio.favorite(id); most = Math.max(most, radio.queue.length) })
+      var shown = radio.status.favorites.slice().sort().join()
+      radio.stop()
+      verify(most <= 3 && radio.queue.length <= 3, "150 clicks do not pile up")
+      is("the volume, stop and every star are as asked last", function() {
+        return settled() && called("volume 43") === 1 && called("play sky-radio") === 0 && radio.status.state === "stopped"
+          && radio.status.favorites.slice().sort().join() === shown
+      })
+      compare(shown, all.filter(function(id) { return starred.indexOf(id) < 0 }).sort().join(), "an odd number of clicks turns each around")
+      outside({ favorites: starred })
+      is("back to before", function() { return radio.status.favorites.length === starred.length })
+
+      radio.changeVolume(39)
+      radio.play("slam"); radio.stop(); radio.toggle()
+      is("play, stop and on again: that station", function() { return settled() && radio.status.state === "connecting" && radio.status.station === "slam" })
+      outside({ state: "stopped", station: null, last: null })
+      is("nothing played yet", function() { return radio.currentId === "" && !radio.statusOutdated })
+      before = called("toggle")
+      radio.changeVolume(44)
+      radio.toggle(); radio.toggle()
+      is("play and stop again: stopped", function() { return settled() && radio.status.state === "stopped" && called("toggle") === before })
+
       radio.stop()
       var cli = radio.cli
       radio.cli = cli + "-missing"
-      radio.refresh()
+      radio.changedOutside()
       is("a missing command", function() { return radio.commandFailed })
       radio.cli = cli
       is("recovers", function() { return !radio.commandFailed })
@@ -220,13 +288,15 @@ ShellRoot {
 
       // Reopening starts fresh.
       widget.toggle()
-      compare(widget.rows[2].id, "omroep-brabant", "a new favourite is on top now")
+      compare(widget.rows[2].id, "omroep-brabant", "favourites are on top")
       is("reopened", function() { return search.activeFocus && search.text === "" && widget.selectedIndex === -1 && list.contentY === 0 })
       widget.close()
 
       // Keys bound to the IPC target reach one widget only.
+      var following = radio.stations[radio.stations.findIndex(function(s) { return s.id === radio.currentId }) + 1].id
+      before = called("play " + following)
       radio.next()
-      is("next", function() { return called("next") === 1 && other.radio.status.station === "test-radio-1" })
+      is("next", function() { return called("play " + following) === before + 1 && other.radio.status.station === following })
 
       widget.bar = verticalBar
       other.bar = verticalBar

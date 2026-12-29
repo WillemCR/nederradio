@@ -71,26 +71,7 @@ is 'no player left' '0 0' "$(count_players) $(names | wc -l)"
 "$RADIO" play missing
 is 'a failing stream still is one' error "$(wait_for .state error 5)"
 
-mkdir -p "$OWN/Mine/Album"
-for i in 1 2; do
-  ffmpeg -loglevel error -f lavfi -i sine=duration=600 -b:a 32k -metadata artist=Me -metadata title="Track $i" "$OWN/Mine/Album/$i.mp3"
-done
-"$RADIO" play "$(own_id Mine)"
-wait_for .state playing 5 >/dev/null
-is 'an own station: the track' '"Track ' "$(shows Metadata '"Track ')"
-is 'an own station: no next' 'b false' "$(shows CanGoNext 'b false')"
-file=$(mpv_property path)
-media Next
-media Previous
-sleep 0.5
-is 'an own station: the next key skips nothing' "$file" "$(mpv_property path)"
-media PlayPause
-is 'an own station: paused' stopped "$(wait_for .state stopped 3)"
-media PlayPause
-is 'an own station: goes on' "playing $file" "$(wait_for .state playing 3) $(mpv_property path)"
-media Stop
-is 'an own station: stop is not an error' 'stopped null 0' "$(wait_for .state stopped 3) $(get .station) $(count_players)"
-
+mkdir -p "$OWN"
 echo "$BASE/song" >"$OWN/Web.txt"
 "$RADIO" play "$(own_id Web)"
 wait_for .state playing 5 >/dev/null

@@ -15,7 +15,7 @@ Item {
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/nederradio"
   property var peers: function() { return [radio] }
   // Seconds a command may take; bin/nederradio itself waits up to 10 for another.
-  property int patience: 15
+  property int patience: 20
   // Someone is looking, so keep the status fresh even when nothing plays.
   property bool watched: false
 
@@ -28,7 +28,7 @@ Item {
   readonly property bool failed: status.state === "error"
   readonly property bool active: playing || connecting
   readonly property string currentId: status.station || status.last
-  // An own station whose folder went away can still be playing, so it keeps its name.
+  // An own station whose text file went away can still be playing, so it keeps its name.
   property var lastKnown: null
   readonly property var current: {
     var id = currentId
@@ -38,11 +38,20 @@ Item {
 
   function play(id) { leader().send(["play", id], { state: "connecting", station: id, title: "" }) }
   function stop() { leader().send(["stop"], { state: "stopped", title: "" }) }
-  // Which station is left to bin/nederradio: the last one may be gone.
-  function toggle() { active ? stop() : leader().send(["toggle"], currentId ? { state: "connecting", station: currentId, title: "" } : null) }
-  function next() { leader().send(["next"]) }
-  function prev() { leader().send(["prev"]) }
-  function favorite(id) { leader().send(["favorite", id]) }
+  // bin/nederradio takes another station when this one is gone.
+  function toggle() { active ? stop() : leader().send(["toggle"].concat(currentId || []), { state: "connecting", station: currentId, title: "" }) }
+  function next() { step(1) }
+  function prev() { step(-1) }
+  // As `play`, so of many fast presses only the last one has to run.
+  function step(by) {
+    if (stations.length === 0) { refreshStations(); return }
+    var id = currentId, at = stations.findIndex(function(s) { return s.id === id })
+    play(stations[at < 0 ? (by > 0 ? 0 : stations.length - 1) : (at + by + stations.length) % stations.length].id)
+  }
+  function favorite(id) {
+    var others = status.favorites.filter(function(other) { return other !== id })
+    leader().send(["favorite", id], { favorites: others.length < status.favorites.length ? others : others.concat([id]) })
+  }
   function changeVolume(value) {
     var volume = Math.max(0, Math.min(100, Math.round(value)))
     if (volume !== status.volume) leader().send(["volume", String(volume)], { volume: volume })
@@ -61,6 +70,7 @@ Item {
 
   // ---- commands, one at a time and in order. What the user asked for shows
   // at once as `expected`; the status read after the last command confirms it.
+  // What waits is at most a station or stop, a toggle, a volume, and one with favourites.
   property var queue: []
   property bool lastCommandFailed: false
 
@@ -68,10 +78,20 @@ Item {
     // Of a drag along the slider, or fast clicks on stations, only the last counts.
     var replaces = ({
       volume: ["volume"],
-      play: ["play", "stop", "toggle", "next", "prev"],
-      stop: ["play", "stop", "toggle", "next", "prev"]
+      play: ["play", "stop", "toggle"],
+      stop: ["play", "stop", "toggle"],
+      toggle: ["toggle"]
     })[args[0]] || []
-    queue = queue.filter(function(other) { return replaces.indexOf(other[0]) < 0 }).concat([args])
+    var waiting = queue.filter(function(other) { return replaces.indexOf(other[0]) < 0 })
+    // Favourites that wait go in one command, and a second click on a star undoes the first.
+    var stars = args[0] === "favorite" ? waiting.find(function(other) { return other[0] === "favorite" }) : null
+    if (stars) {
+      waiting.splice(waiting.indexOf(stars), 1)
+      var others = stars.slice(1).filter(function(id) { return id !== args[1] })
+      args = ["favorite"].concat(others, others.length < stars.length - 1 ? [] : [args[1]])
+    }
+    if (!stars || args.length > 1) waiting.push(args)
+    queue = waiting
     lastCommandFailed = false
     statusOutdated = true
     if (expected) publish(Object.assign({}, status, expected), false)
@@ -88,7 +108,11 @@ Item {
   Command {
     id: commandProc
     onDone: function(code) {
-      if (code !== 0) radio.lastCommandFailed = true
+      if (code !== 0) {
+        radio.lastCommandFailed = true
+        // Maybe the station is gone; then the next press should not end up there again.
+        radio.peers().forEach(function(peer) { peer.refreshStations() })
+      }
       radio.runNext()
     }
   }
@@ -98,8 +122,7 @@ Item {
   property bool statusOutdated: false
 
   function refresh() {
-    if (commandProc.busy) return
-    if (statusProc.busy) { statusOutdated = true; return }
+    if (commandProc.busy || statusProc.busy) return
     statusOutdated = false
     statusProc.start([cli, "status"])
   }
@@ -113,8 +136,8 @@ Item {
     }
   }
 
-  // ---- the stations. Own ones are folders and text files that come and go, so they are read
-  // again when the popup opens, and when one plays that is not known yet.
+  // ---- the stations. Own ones are text files that come and go, so they are read again
+  // when the popup opens, and when one plays that is not known yet.
   property bool listOutdated: false
 
   function refreshStations() {
@@ -141,10 +164,9 @@ Item {
   })
 
   // A process that reports once when it is over, with its output only when it
-  // succeeded. Exit and end of output arrive in either order. `timeout` ends a
-  // command that hangs and turns one that cannot start into an exit code. `head`
-  // keeps output without end out of the shell, and one byte more is a failure. The
-  // longest list of own stations is 2.4 MB.
+  // succeeded. Exit and end of output arrive in either order. `timeout`
+  // ends a command that hangs. `head` keeps output without end out of the shell, and
+  // one byte more is a failure. The longest list of own stations is 2.4 MB.
   component Command: Process {
     id: command
     property bool busy: false
@@ -166,6 +188,8 @@ Item {
         command.done(command.code, command.code === 0 ? collector.text : "")
       })
     }
+    // A process that could not start only stops running, without an exit.
+    onRunningChanged: if (!running && busy && !ended) { code = 127; ended = outputRead = true; settle() }
     onExited: function(exitCode) { code = exitCode; ended = true; settle() }
     stdout: StdioCollector {
       id: collector
@@ -188,6 +212,7 @@ Item {
   function changedOutside() {
     if (commandProc.busy) return
     lastCommandFailed = false
+    statusOutdated = true
     refresh()
   }
 

@@ -16,7 +16,4 @@ export NEDERRADIO_STATIONS=$work/stations.json NEDERRADIO_TEST_SERVER=http://127
 jq -n --arg base "$NEDERRADIO_TEST_SERVER" '
   [["markup", "Markup", "popular"], ["song", "Song", "rock"], ["missing", "Missing", "techno"]]
   | map({id: .[0], name: .[1], group: .[2], url: "\($base)/\(.[0])"})' >"$NEDERRADIO_STATIONS"
-export NEDERRADIO_TEST_ALBUM=$work/album # becomes an own station during the test
-mkdir "$NEDERRADIO_TEST_ALBUM"
-ffmpeg -loglevel error -f lavfi -i sine=duration=60 -metadata artist=Me -metadata title=Myself "$NEDERRADIO_TEST_ALBUM/1.mp3"
 "$here/offscreen.sh" e2e.qml
