@@ -114,11 +114,13 @@ load_state() {
 # playback was started or stopped. A file that could not be read is put aside first,
 # because the favourites in it may still be worth something.
 save_state() { # jq filter, jq options...
-  local filter=$1 new=$STATE_DIR/.state.new # one name will do: there is a lock
+  local filter=$1 new=''
   shift
   STATE=$(jq -c "$filter" "$@" <<<"$STATE") || die "cannot update the state"
   [[ -z $DAMAGED ]] || mv --backup=numbered -T "$STATE_FILE" "$STATE_FILE.damaged" || die "cannot write in $STATE_DIR"
-  mkdir -p "$STATE_DIR" && printf '%s\n' "$STATE" >"$new" && mv -f "$new" "$STATE_FILE" || die "cannot write $STATE_FILE"
+  mkdir -p "$STATE_DIR" && new=$(mktemp "$STATE_DIR/.state.XXXXXX") &&
+    printf '%s\n' "$STATE" >"$new" && mv -f "$new" "$STATE_FILE" ||
+    { [[ -z $new ]] || rm -f "$new"; die "cannot write $STATE_FILE"; }
 }
 
 # --- The player

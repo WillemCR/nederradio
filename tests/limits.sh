@@ -48,13 +48,22 @@ jq -nc '{last: "song", volume: 30, favorites: ["song"]}' >"$STATE_FILE"
 "$RADIO" volume 31
 is 'a good file: no copy' '31 state.json' "$(get .volume) $(ls -A "${STATE_FILE%/*}")"
 echo '{"last": "song", "favorites": ["song",]}' >"$STATE_FILE"
-echo half >"${STATE_FILE%/*}/.state.new"
 "$RADIO" volume 32
 is 'a damaged file is put aside, not lost' '32 ["song",] state.json state.json.damaged' \
   "$(get .volume) $(grep -o '\["song",\]' "$STATE_FILE.damaged") $(ls -A "${STATE_FILE%/*}" | paste -sd' ')"
 echo '{' >"$STATE_FILE"
 "$RADIO" volume 32
 is 'and a second one next to it' 1 "$(grep -l '"song"' "${STATE_FILE%/*}"/state.json.damaged* | wc -l)"
+rm "$STATE_FILE"*
+echo mine >"$WORK/elsewhere"
+ln -s "$WORK/elsewhere" "${STATE_FILE%/*}/.state.new"
+"$RADIO" volume 32
+is 'nothing written through a link' '32 mine' "$(get .volume) $(<"$WORK/elsewhere")"
+rm "${STATE_FILE%/*}/.state.new"
+before=$(<"$STATE_FILE")
+(trap '' XFSZ; ulimit -f 0; "$RADIO" volume 33 2>/dev/null)
+is 'a full disk: exit code' 1 $?
+is 'the old state is still there, and nothing else' "$before state.json" "$(<"$STATE_FILE") $(ls -A "${STATE_FILE%/*}")"
 rm "$STATE_FILE" && mkfifo "$STATE_FILE"
 start=$EPOCHREALTIME
 is 'something else than a file' '70' "$(get .volume)"
