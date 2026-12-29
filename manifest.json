@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "willemcr.nederradio",
   "name": "NederRadio",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": "WillemCR",
   "description": "Dutch radio in the bar (Nederlandse radio, NL): pick a station, see what is on, or add your own",
   "license": "MIT",

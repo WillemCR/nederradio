@@ -53,7 +53,7 @@ die() {
 # start of the text.
 scan_own() {
   local file text
-  find "$OWN_DIR/" -mindepth 1 -maxdepth 1 -xtype f ! -name '.*' -iname '*.txt' -printf '%f\0' |
+  find "$OWN_DIR/" -mindepth 1 -maxdepth 1 -type f ! -name '.*' -iname '*.txt' -printf '%f\0' |
     head -zn "$AT_MOST" | while IFS= read -rd '' file; do
       text=''
       # A NUL byte or the limit ends the reading: then a second line refuses the file.
@@ -89,30 +89,33 @@ station() { # id, field; empty when there is no such station
 
 # --- Saved state: {"last": id|null, "volume": 0-100, "favorites": [id, ...]}
 
-# Anything missing or unknown in the file falls back to a default. The text file of an
-# own station may be back later, so those are kept.
+# Takes what is usable from the file, and defaults for the rest. An own station is kept
+# when it is unknown: its text file may be back later. The file is DAMAGED unless it is
+# exactly what `save_state` would make of it now: otherwise something in it would get lost.
 load_state() {
-  local saved=''
+  local file=/dev/null same
+  [[ ! -f $STATE_FILE ]] || file=$STATE_FILE
+  # The x is for a file that cannot be read to the end.
+  { read -r STATE && read -r same; } < <({ head -c 65537 "$file" || echo x; } 2>/dev/null |
+    jq -Rsr --argjson most "$AT_MOST" --slurpfile stations "$STATIONS" '
+      [$stations[0][].id] as $ids
+      | def known: . as $id | any($ids[]; . == $id) or (type == "string" and test("^own-[a-z0-9-]{1,36}$"));
+      . as $text
+      | [select(utf8bytelength <= 65536) | fromjson? | objects][0]
+      | {
+          last: (.last | if known then . else null end),
+          volume: (.volume | if type == "number" and . >= 0 and . <= 100 then floor else 70 end),
+          favorites: (.favorites | if type == "array" then . else [] end
+            | reduce .[] as $id ([]; if ($id | known) and (index([$id]) | not) then . + [$id] else . end) | .[-$most:])
+        }
+      | tojson | ., "\(. + "\n" == $text)"') || die "cannot read $STATIONS"
   DAMAGED=''
-  if [[ -e $STATE_FILE ]]; then
-    [[ -f $STATE_FILE ]] && saved=$(head -c 65536 "$STATE_FILE" | jq -sc '.[0] | objects' 2>/dev/null)
-    [[ -n $saved ]] || DAMAGED=1
-  fi
-  STATE=$(jq -nc --argjson most "$AT_MOST" --argjson saved "${saved:-{\}}" --slurpfile stations "$STATIONS" '
-    [$stations[0][].id] as $ids
-    | def known: . as $id | any($ids[]; . == $id) or (type == "string" and test("^own-[a-z0-9-]{1,36}$"));
-    $saved
-    | {
-        last: (.last | if known then . else null end),
-        volume: (.volume | if type == "number" and . >= 0 and . <= 100 then floor else 70 end),
-        favorites: (.favorites | if type == "array" then . else [] end
-          | reduce .[] as $id ([]; if ($id | known) and (index([$id]) | not) then . + [$id] else . end) | .[-$most:])
-      }') || die "cannot read $STATE_FILE"
+  [[ ! -e $STATE_FILE || $same == true ]] || DAMAGED=1
 }
 
 # Also called when nothing changed: the widget watches this file to learn that
-# playback was started or stopped. A file that could not be read is put aside first,
-# because the favourites in it may still be worth something.
+# playback was started or stopped. A DAMAGED file is put aside first, because the
+# favourites in it may still be worth something.
 save_state() { # jq filter, jq options...
   local filter=$1 new=''
   shift
@@ -127,7 +130,7 @@ save_state() { # jq filter, jq options...
 
 read_current() {
   PID='' STATION=''
-  [[ -r $CURRENT ]] && read -r -n 64 PID STATION <"$CURRENT"
+  [[ -f $CURRENT ]] && read -r PID STATION < <(head -c 64 "$CURRENT")
 }
 
 # The pid may have been reused since, so look for our socket in its arguments.

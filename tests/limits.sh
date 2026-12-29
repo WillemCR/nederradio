@@ -54,6 +54,31 @@ is 'a damaged file is put aside, not lost' '32 ["song",] state.json state.json.d
 echo '{' >"$STATE_FILE"
 "$RADIO" volume 32
 is 'and a second one next to it' 1 "$(grep -l '"song"' "${STATE_FILE%/*}"/state.json.damaged* | wc -l)"
+
+good='{"last":"song","volume":30,"favorites":["song"]}'
+spaces=$(printf '%70000s' '')
+for damage in "$good$good" "$good"$'\n'"$good" "$good x" "$good$spaces" "$good$spaces$good" "[$good]" \
+  '{"last":"song","volume":30}' '{"volume":30,"favorites":["song"]}' '{"last":"song","volume":30,"favorites":"song"}' \
+  '{"last":"song","volume":"30","favorites":["song"]}' '{"last":["song"],"volume":30,"favorites":["song"]}' \
+  '{"last":"song","volume":30,"favorites":["song",7]}' '{"last":"song","volume":30,"favorites":["gone"]}' \
+  '{"last":"song","volume":30,"favorites":["song"],"favorites":["latin"]}' '{"last":"song","volume":NaN,"favorites":["song"]}' \
+  '{"last":"song","volume":30,"favorites":["song"],"more":1}' $'{"last":"song","volume":30,"favorites":["song","\xff"]}'; do
+  rm "$STATE_FILE"*
+  printf '%s\n' "$damage" >"$STATE_FILE"
+  "$RADIO" volume 33
+  is "something would be lost: kept ${damage:0:70}" "$damage" "$(cat "$STATE_FILE.damaged")"
+done
+rm "$STATE_FILE"*
+jq -nc '{last: "song", volume: 30, favorites: [range(500) | "own-\("x" * 32)-\(100 + .)"]}' >"$STATE_FILE"
+"$RADIO" volume 33
+is 'the largest state it writes itself: no copy' '500 state.json' "$(get '.favorites | length') $(ls -A "${STATE_FILE%/*}")"
+rm "$STATE_FILE"
+echo "$good" >"$STATE_FILE"
+printf '#!/bin/bash\n[[ $2 == 65537 ]] || exec /usr/bin/head "$@"\n/usr/bin/head "$@"\nexit 1\n' >"$WORK/head"
+chmod +x "$WORK/head"
+mkdir "$WORK/bad" && mv "$WORK/head" "$WORK/bad/"
+PATH=$WORK/bad:$PATH "$RADIO" volume 33
+is 'an error while reading: kept' "$good" "$(<"$STATE_FILE.damaged")"
 rm "$STATE_FILE"*
 echo mine >"$WORK/elsewhere"
 ln -s "$WORK/elsewhere" "${STATE_FILE%/*}/.state.new"
@@ -70,5 +95,9 @@ is 'something else than a file' '70' "$(get .volume)"
 quick 'read' "$start"
 "$RADIO" volume 33
 is 'and can be replaced' 33 "$(get .volume)"
+
+echo '# the file about the player'
+{ head -c 100M /dev/zero; echo '0 song'; } >"$XDG_RUNTIME_DIR/nederradio/current"
+is 'only its start is read' stopped "$(get .state)"
 
 finish

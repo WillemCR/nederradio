@@ -148,7 +148,7 @@ Not all of the built-in stations are Dutch. German: ROCK ANTENNE Heavy Metal, CO
 
 NederRadio connects to the station you play, and to nothing else. That goes for a station you added by its address too. The one exception is `nederradio more`, which asks radio-browser.info for 22 addresses, only when you run it. The broadcaster sees your IP address, as with any web radio. Song titles come with the stream. `nederradio check` connects to every built-in stream once, and only when you run it.
 
-The last station, the volume and the favourites are saved in `~/.local/state/nederradio/state.json`. When that file is damaged, it is kept as `state.json.damaged` and a new one is started.
+The last station, the volume and the favourites are saved in `~/.local/state/nederradio/state.json`. When something in that file cannot be used, the file is kept as `state.json.damaged` and a new one is started.
 
 ## Not affiliated
 

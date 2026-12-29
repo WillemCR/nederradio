@@ -59,7 +59,7 @@ local function song(title)
   title = title:gsub("%s+", " ")
   local artist, rest = title:match("^ ?(%S.-) %- (.+)$")
   if not artist or letters(title) == "" or letters(title) == letters(name) or artist:find("^ADWTAG_") then return end
-  local broadcaster = ADDRESS and mp.get_property("metadata/by-key/icy-name", "") or name
+  local broadcaster = ADDRESS and mp.get_property("metadata/by-key/icy-name", ""):sub(1, 1000) or name
   if broadcaster ~= "" and letters(artist) == letters(broadcaster) then return rest:match("^(.+) %- ") end
   if artist:lower():find("^%S+%.fm$") then return end
   return title

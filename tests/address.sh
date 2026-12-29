@@ -110,11 +110,10 @@ rm "$OWN"/*.txt
 
 echo '# favourites, next and prev'
 mkdir "$OWN/A folder"
-ln -s "$WORK/nowhere" "$OWN/A link.txt"
+ln -s "$NEDERRADIO_STATIONS" "$OWN/A link.txt"
 text .hidden '%s\n' "$BASE/song"
 echo "$BASE/song" >"$OWN/notes.md"
-echo "$BASE/markup" >"$WORK/elsewhere"
-ln -s "$WORK/elsewhere" "$OWN/b stream.TXT" # as dotfiles often are
+echo "$BASE/markup" >"$OWN/b stream.TXT"
 text 'A stream' '%s\n' "$BASE/song"
 text 'C stream' '%s\n' "$BASE/latin"
 a=$(own_id 'A stream') b=$(own_id 'b stream') c=$(own_id 'C stream')

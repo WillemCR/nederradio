@@ -104,7 +104,7 @@ echo '{"last":"song","volume":500,"favorites":["song","x","song","latin"]}' >"$S
 is 'the good parts are kept' '["song",70,["song","latin"]]' "$("$RADIO" status | jq -c '[.last, .volume, .favorites]')"
 "$RADIO" volume 50
 is 'repaired by the next write' '{"last":"song","volume":50,"favorites":["song","latin"]}' "$(<"$STATE_FILE")"
-is 'no temporary files left' state.json "$(ls -A "$XDG_STATE_HOME/nederradio")"
+is 'no temporary files left' 'state.json state.json.damaged' "$(ls -A "$XDG_STATE_HOME/nederradio" | paste -sd' ')"
 
 echo '# many commands at once'
 jobs=()
