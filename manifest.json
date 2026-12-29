@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "willemcr.nederradio",
+  "name": "NederRadio",
+  "version": "0.2.0",
+  "author": "WillemCR",
+  "description": "Dutch radio in the bar (Nederlandse radio, NL): pick a station, see what is on, or make a station from your own music",
+  "license": "MIT",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "NederRadio",
+    "description": "Dutch radio in the bar (Nederlandse radio, NL): pick a station, see what is on, or make a station from your own music",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

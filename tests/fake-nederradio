@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# The part of bin/nederradio the widget uses, without a player: the state is one
+# JSON file the test can also write itself. Every call is logged.
+set -euo pipefail
+state=$XDG_STATE_HOME/nederradio/state.json
+start='{"state":"stopped","station":null,"last":null,"volume":60,"title":null,"favorites":["qmusic","test-klassiek"]}'
+echo "$*" >>"$NEDERRADIO_TEST_LOG"
+now() { cat "$state" 2>/dev/null || echo "$start"; }
+change() { mkdir -p "${state%/*}"; now | jq -c "$@" >"$state.tmp" && mv "$state.tmp" "$state"; }
+case $1 in
+  status) now ;;
+  list) cat "$(dirname "$0")/stations.fixture.json" ;;
+  play) [[ $2 != broken ]] || exit 1
+        change --arg id "$2" '.state = "connecting" | .station = $id | .last = $id | .title = null' ;;
+  stop) change '.state = "stopped" | .station = null | .title = null' ;;
+  toggle) change 'if .state == "playing" or .state == "connecting" then .state = "stopped" | .station = null
+          else .state = "connecting" | .last //= "test-radio-1" | .station = .last end | .title = null' ;;
+  next | prev) change '.state = "playing" | .station = "test-radio-1" | .last = "test-radio-1"' ;;
+  volume) sleep 0.1; change --argjson volume "$2" '.volume = $volume' ;;
+  favorite) change --arg id "$2" '.favorites |= if index($id) then . - [$id] else . + [$id] end' ;;
+  hang) sleep 60 ;; # not a real command
+  test-set) change --argjson new "$2" '. + $new' ;; # not a real command
+  *) exit 2 ;;
+esac

@@ -1,0 +1,433 @@
+#!/bin/bash
+# Dutch radio and the user's own stations, played by one background mpv process.
+# Lasting state lives in $XDG_STATE_HOME, everything about the running player
+# in $XDG_RUNTIME_DIR. Environment, for tests: NEDERRADIO_STATIONS (another
+# stations file), NEDERRADIO_DIRECTORY (another address for the station directory),
+# NEDERRADIO_MPV_OPTS (extra mpv options, split on spaces) and NEDERRADIO_MPRIS
+# (another place for the mpv-mpris plugin).
+
+set -uo pipefail
+umask 077
+
+readonly BIN_DIR=$(dirname "$(realpath "$0")")
+readonly STATIONS=${NEDERRADIO_STATIONS:-$BIN_DIR/../stations.json}
+readonly MORE=$BIN_DIR/../more-stations.json
+readonly DIRECTORY=${NEDERRADIO_DIRECTORY:-https://all.api.radio-browser.info}
+readonly MPRIS=${NEDERRADIO_MPRIS:-/usr/lib/mpv-mpris/mpris.so}
+readonly STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/nederradio
+readonly STATE_FILE=$STATE_DIR/state.json
+readonly RUN_DIR=${XDG_RUNTIME_DIR:?is not set}/nederradio
+readonly SOCKET=$RUN_DIR/mpv.sock
+readonly CURRENT=$RUN_DIR/current # "<pid> <station id>" of the last started mpv
+readonly TRACKS=$RUN_DIR/tracks   # the files of an own station, for own.lua
+readonly OWN_DIR=$(xdg-user-dir MUSIC)/NederRadio
+
+# For names and titles. Invisible formatting characters could reorder or hide text.
+readonly CLEAN='def clean: gsub("\\s+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "") | .[:200] | gsub("^ +| +$"; "");'
+
+usage() {
+  cat <<'EOF'
+Usage: nederradio <command>
+
+  list                 the stations as JSON
+  status               what is on, as one JSON line
+  play <id>            start a station or switch to it
+  stop
+  toggle               stop, or play the last station
+  next | prev          the neighbouring station
+  volume <N|+N|-N>     0-100
+  favorite <id>        add or remove a favourite
+  check                decode a few seconds of every stream, without sound
+  more                 look up 22 more stations and add them to My stations
+EOF
+}
+
+die() {
+  echo "nederradio: $1" >&2
+  exit "${2:-1}"
+}
+
+# --- Stations: ALL is stations.json with the user's own stations in front.
+
+# Every folder and every text file in ~/Music/NederRadio is a station; with the
+# same name the text file wins. Links are skipped: looking where they go could
+# hang on a network disk that is away. OWN has the entries as found, a letter for
+# the type and then the name. A text file with one address and nothing else is a
+# stream, with a `url` like those in stations.json; every other own station has an
+# `entry` that points into OWN, because a file name need not be text that JSON can
+# hold.
+load_stations() {
+  local entry text records=()
+  local -x LC_ALL=C # or find does not match names that are not UTF-8
+  mapfile -d '' OWN < <(timeout -s KILL 3 find "$OWN_DIR/" -mindepth 1 -maxdepth 1 ! -name '.*' \
+    \( -type d -o -type f -iname '*.txt' \) -printf '%y%f\0' 2>/dev/null 9>&-)
+  for entry in "${OWN[@]}"; do
+    text=''
+    # A NUL byte ends the reading, and is not text: a second line refuses the file.
+    [[ $entry == f* ]] && IFS= read -rd '' -n 65536 text <"$OWN_DIR/${entry:1}" && text+=$'\n\1'
+    records+=("$entry/$text")
+  done 2>/dev/null
+  # The empty ones at the end: jq drops an odd byte when little comes after it.
+  ALL=$(printf '%s\0' "${records[@]}" '' '' '' | jq -cRs --slurpfile stations "$STATIONS" "$CLEAN"'
+    def slug: ascii_downcase | gsub("[^a-z0-9]+"; "-") | .[:24] | gsub("^-|-$"; "");
+    def hash: reduce explode[] as $c (7; (. * 31 + $c) % 4294967296) | tostring;
+    def address: ltrimstr("\ufeff") | split("\n") | map(select(test("^[ \t\r]*(#|$)") | not))
+      | select(length == 1) | .[0] | capture("^[ \t\r]*(?<url>https?://[!-~]{1,2000})[ \t\r]*$");
+    [split("\u0000") | to_entries[] | select(.value != "")
+      | (.value | split("/")) as $parts
+      | ($parts[0][:1] == "f") as $text
+      | ($parts[0][1:] | if $text then .[:-4] else . end) as $name
+      | {id: (["own", ($name | slug), ($name | hash)] | map(select(. != "")) | join("-")),
+         name: ($name | clean), group: "own", $text}
+        + (($parts[1:] | join("/") | address) // {entry: .key})
+      | select(.name != "")]
+    | group_by(.id) | map(sort_by(.text | not)[0] | del(.text))
+    | sort_by(.name | ascii_downcase) + $stations[0]') || die "cannot read $STATIONS"
+}
+
+station() { # id, field; empty when there is no such station
+  jq -r --arg id "$1" --arg field "$2" '.[] | select(.id == $id) | .[$field] // empty' <<<"$ALL"
+}
+
+# --- Saved state: {"last": id|null, "volume": 0-100, "favorites": [id, ...]}
+
+# Anything missing, damaged or unknown in the file falls back to a default. An own
+# station may be back later (a disk that is not mounted), so those are kept.
+load_state() {
+  local file=$STATE_FILE
+  [[ -r $file ]] || file=/dev/null
+  STATE=$(jq -nc --slurpfile stations <(printf '%s' "$ALL") '
+    [$stations[0][].id] as $ids
+    | def known: . as $id | any($ids[]; . == $id) or (type == "string" and test("^own-[a-z0-9-]{1,36}$"));
+    (try input catch null) | if type == "object" then . else {} end
+    | {
+        last: (.last | if known then . else null end),
+        volume: (.volume | if type == "number" and . >= 0 and . <= 100 then floor else 70 end),
+        favorites: (.favorites | if type == "array" then . else [] end
+          | reduce .[] as $id ([]; if ($id | known) and (index([$id]) | not) then . + [$id] else . end))
+      }' "$file") || die "cannot read $STATE_FILE"
+}
+
+# Also called when nothing changed: the widget watches this file to learn that
+# playback was started or stopped.
+save_state() { # jq filter, jq options...
+  local filter=$1 tmp
+  shift
+  STATE=$(jq -c "$@" "$filter" <<<"$STATE") || die "cannot update the state"
+  mkdir -p "$STATE_DIR" &&
+    tmp=$(mktemp "$STATE_DIR/.state.XXXXXX") &&
+    printf '%s\n' "$STATE" >"$tmp" &&
+    mv -f "$tmp" "$STATE_FILE" || die "cannot write $STATE_FILE"
+}
+
+# --- Own stations: which files
+
+# Writes the files of one folder to a file of its own, so that a scan that is cut
+# off keeps what it found. A record is a letter for the kind of folder, the
+# folder, "//" and the path inside it. Links inside the folder are not followed.
+add_folder() { # directory for the results, kind, folder
+  local kind=$2
+  cd -P -- "$3" 2>/dev/null || return
+  find "$PWD" -type f -regextype posix-extended \
+    -iregex '.*\.(mp3|flac|ogg|oga|opus|m4a|m4b|aac|wma|wav|aif|aiff|ape|wv)' \
+    -printf "$kind%H//%P\0" >"$1/$BASHPID" 2>/dev/null
+}
+
+# Prints pairs for add_folder. Kinds: s is a folder in ~/Music/NederRadio, where
+# loose files are not an album; f any other folder; j has only jingles.
+folders_of() { # an entry of OWN
+  local path=$OWN_DIR/${1:1} line kind
+  [[ $1 == d* ]] && { printf '%s\0' s "$path"; return; }
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line == '#'* || -z $line || ${line,,} =~ ^shuffle: ]] && continue
+    case $line in
+      '~/'*) line=$HOME/${line#'~/'} ;;
+      /*) ;;
+      *) line=$OWN_DIR/$line ;;
+    esac
+    while [[ $line == ?*/ ]]; do line=${line%/}; done
+    kind=f
+    [[ ${line%/*} == "$OWN_DIR" ]] && kind=s
+    [[ ${line##*/} == [Jj][Ii][Nn][Gg][Ll][Ee][Ss] ]] && kind=j
+    printf '%s\0' "$kind" "$line"
+  done < <(text_of "$path")
+}
+
+text_of() { # file: its lines without the odds and ends of Windows and of indenting
+  head -c 65536 -- "$1" | tr '\0' '\1' | sed -e $'1s/^\xef\xbb\xbf//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# True for a text file with something like an address in it. When it is a good one
+# and the only line, load_stations has made it a stream.
+has_address() { # an entry of OWN
+  [[ $1 == f* && -n $(text_of "$OWN_DIR/${1:1}" | grep -aEi '^[a-z][a-z0-9+.-]*://') ]]
+}
+
+# Fills TRACKS; false when there is no music. A folder that is missing or does not
+# answer in time is left out.
+find_tracks() { # an entry of OWN
+  local results shuffle=albums
+  local -x LC_ALL=C
+  [[ $1 == f* && $(text_of "$OWN_DIR/${1:1}" | grep -Ei '^shuffle:[[:space:]]*tracks$') ]] && shuffle=tracks
+  results=$(mktemp -d "$RUN_DIR/scan.XXXXXX") || die "cannot write in $RUN_DIR"
+  export -f add_folder
+  folders_of "$1" | timeout -s KILL 8 xargs -0 -r -n 2 -P 16 \
+    bash -c 'add_folder "$@"' _ "$results" 2>/dev/null 9>&-
+  { printf '%s\0' "$shuffle"; for file in "$results"/*; do cat "$file"; printf '\0'; done; } >"$TRACKS" 2>/dev/null
+  rm -rf "$results"
+  grep -zq '^[sfj]/' "$TRACKS"
+}
+
+# --- The player
+
+read_current() {
+  PID='' STATION=''
+  [[ -r $CURRENT ]] && read -r PID STATION <"$CURRENT"
+}
+
+# The pid may have been reused since, so look for our socket in its arguments.
+player_alive() {
+  [[ -n $PID ]] && tr '\0' '\n' 2>/dev/null <"/proc/$PID/cmdline" | grep -Fxq -- "--input-ipc-server=$SOCKET"
+} 2>/dev/null
+
+ask_player() { # JSON commands on stdin, replies on stdout
+  timeout 2 socat -t 1 - "UNIX-CONNECT:$SOCKET" 2>/dev/null
+}
+
+stop_player() {
+  read_current
+  if player_alive; then
+    kill "$PID"
+    for ((i = 0; i < 40; i++)); do
+      player_alive || break
+      sleep 0.05
+    done
+    player_alive && kill -KILL "$PID"
+  fi
+  rm -f "$CURRENT" "$SOCKET"
+}
+
+# Networking goes through ffmpeg: mpv's own curl backend never retries a live
+# stream, ffmpeg picks it up again after a short drop. Not
+# --no-terminal: mpv then dies on a signal before player.lua can tell it was asked.
+start_player() { # id, url; no url for a station made of files
+  local id=$1 url=$2 name volume extra
+  name=$(station "$id" name)
+  volume=$(jq -r .volume <<<"$STATE")
+  read -ra extra <<<"${NEDERRADIO_MPV_OPTS:-}"
+  local options=(
+    --no-config --load-scripts=no --ytdl=no --access-references=no
+    --no-video --really-quiet
+    --input-ipc-server="$SOCKET"
+    --script="$BIN_DIR/player.lua"
+    --audio-client-name=NederRadio --title="${name//\$/\$\$}" --force-media-title="$name"
+    --volume-max=100 --volume="$volume"
+    --cache=yes --cache-secs=30 --demuxer-max-bytes=8MiB --demuxer-max-back-bytes=1MiB
+    --curl-enabled=no --network-timeout=10
+    --stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=8
+  )
+  [[ -f $MPRIS ]] && options+=(--script="$MPRIS")
+  if [[ -n $url ]]; then
+    # A stream is the one connection that mpv makes to its address. An SDP reply
+    # would have it listen on a port and play what anyone sends there.
+    options+=(--demuxer-lavf-o=protocol_whitelist=none)
+  else
+    # Files are only ever sound: not a playlist in disguise, no covers or lyrics
+    # next to it, no position the user's own mpv left behind.
+    options+=(
+      --idle=once --script="$BIN_DIR/own.lua"
+      --demuxer=lavf --demuxer-lavf-o=protocol_whitelist=file
+      --autoload-files=no --resume-playback=no
+    )
+  fi
+
+  # The pid is on file before mpv exists, so a killed nederradio leaves no orphan.
+  # setsid and the redirections cut mpv loose from the shell that called us;
+  # fd 9 is the lock, which mpv must not keep.
+  (
+    echo "$BASHPID $id" >"$CURRENT"
+    export NEDERRADIO_ID=$id NEDERRADIO_CURRENT=$CURRENT NEDERRADIO_STATE_FILE=$STATE_FILE
+    [[ -n $url ]] || export NEDERRADIO_TRACKS=$TRACKS
+    exec setsid mpv "${options[@]}" "${extra[@]}" -- ${url:+"$url"}
+  ) </dev/null >/dev/null 2>&1 9>&- &
+  local pid=$!
+
+  # Wait until mpv answers, so the next command can rely on it.
+  for ((i = 0; i < 100; i++)); do
+    [[ -S $SOCKET ]] || ! kill -0 "$pid" 2>/dev/null && break
+    sleep 0.02
+  done
+}
+
+# --- Commands
+
+play() { # id
+  local name entry problem=''
+  name=$(station "$1" name)
+  [[ -n $name ]] || die "unknown station: $1"
+  entry=$(station "$1" entry)
+  if [[ -n $entry ]]; then
+    if has_address "${OWN[entry]}"; then
+      problem='an http(s) address has to be the only line in the text file'
+    elif ! find_tracks "${OWN[entry]}"; then
+      problem='no music found'
+    fi
+  fi
+  if [[ -n $problem ]]; then
+    stop_player
+    echo "0 $1" >"$CURRENT" # reads as a player that failed
+    save_state '.last = $id' --arg id "$1"
+    die "$problem for $name, see $OWN_DIR"
+  fi
+  stop_player
+  start_player "$1" "$(station "$1" url)"
+  save_state '.last = $id' --arg id "$1"
+}
+
+stop() {
+  stop_player
+  save_state .
+}
+
+status() {
+  local state=stopped replies=''
+  read_current
+  if player_alive; then
+    state=running
+    replies=$(ask_player <<'EOF'
+{"command":["get_property","pause"],"request_id":1}
+{"command":["get_property","core-idle"],"request_id":2}
+{"command":["get_property","user-data/title"],"request_id":3}
+EOF
+    )
+  elif [[ -n $PID ]]; then
+    state=error # player.lua clears this when mpv was asked to go
+  fi
+
+  jq -nc --arg state "$state" --arg station "$STATION" --arg replies "$replies" \
+    --argjson saved "$STATE" --slurpfile stations <(printf '%s' "$ALL") "$CLEAN"'
+    [$replies | split("\n")[] | fromjson? | select(.request_id and .error == "success")
+      | {key: (.request_id | tostring), value: .data}] | from_entries as $mpv
+    | (if $state != "running" then $state
+       elif $mpv["1"] == true then "stopped"
+       elif $mpv["2"] == false then "playing"
+       else "connecting" end) as $state
+    | {
+        state: $state,
+        station: (if $state == "stopped" then null else $station end),
+        last: ($saved.last as $id | if any($stations[0][]; .id == $id) then $id else null end),
+        volume: $saved.volume,
+        title: (if $state == "playing" or $state == "connecting"
+          then $mpv["3"] // "" | clean | if . == "" then null else . end
+          else null end),
+        favorites: $saved.favorites
+      }'
+}
+
+toggle() {
+  case $(status | jq -r .state) in
+    playing | connecting) stop ;;
+    *) play "$(jq -r --argjson saved "$STATE" '
+      (.[] | select(.id == $saved.last)), (.[] | select(.group != "own")) | .id' <<<"$ALL" | head -n 1)" ;;
+  esac
+}
+
+neighbour() { # 1 or -1
+  read_current
+  play "$(jq -r --arg current "$STATION" --argjson saved "$STATE" --argjson step "$1" '
+    [.[].id] as $ids
+    | ($ids | index($current) // index($saved.last)) as $at
+    | $ids[if $at == null then (if $step > 0 then 0 else -1 end) else ($at + $step) % length end]' <<<"$ALL")"
+}
+
+volume() { # N, +N or -N
+  [[ $1 =~ ^([+-]?)0*([0-9]{1,3})$ ]] || die "volume must be 0-100, +N or -N" 2
+  save_state '.volume = ((if $sign == "" then 0 else .volume end) + $n | [., 100] | min | [., 0] | max)' \
+    --arg sign "${BASH_REMATCH[1]}" --argjson n "${BASH_REMATCH[1]#+}${BASH_REMATCH[2]}"
+  read_current
+  if player_alive; then
+    jq -c '{command: ["set_property", "volume", .volume]}' <<<"$STATE" | ask_player >/dev/null
+  fi
+}
+
+favorite() { # id
+  [[ -n $(station "$1" name) ]] || die "unknown station: $1"
+  save_state 'if .favorites | index([$id]) then .favorites -= [$id] else .favorites += [$id] end' --arg id "$1"
+}
+
+check_station() { # id, url
+  local out seconds
+  out=$(timeout 40 mpv --no-config --load-scripts=no --ytdl=no --access-references=no --no-video \
+    --demuxer-lavf-o=protocol_whitelist=none --input-terminal=no --ao=null --curl-enabled=no --network-timeout=10 --length=4 \
+    --display-tags= --term-status-msg='@${=time-pos}@' -- "$2" </dev/null 2>&1)
+  seconds=$(grep -Eo '@[0-9]+' <<<"$out" | tail -n 1)
+  ((${seconds#@} + 0 >= 3)) 2>/dev/null && return
+  printf '%s: %s\n' "$1" "$(tr '\r' '\n' <<<"$out" | grep -Ei 'error|fail|timed out' | head -n 1 | grep . || echo 'no sound within 40 seconds')"
+}
+
+check() { # only the stations that come with NederRadio
+  local failures
+  export -f check_station
+  failures=$(jq -j '.[] | .id, "\u0000", .url, "\u0000"' "$STATIONS" |
+    xargs -0 -n 2 -P 6 bash -c 'check_station "$@"' _)
+  [[ -z $failures ]] && return
+  printf '%s\n' "$failures"
+  return 1
+}
+
+# Broadcasters that want to be asked first are not in stations.json. This looks up
+# their addresses in the public directory of radio-browser.info, and writes the
+# text files that a user would otherwise make by hand. Anyone can edit that
+# directory, so a reply is not trusted. Nothing that exists is overwritten.
+more() {
+  local reply name url added=0 failed=0
+  reply=$(jq -j 'map(.uuid) | join(",")' "$MORE" |
+    curl -qfsS --max-time 20 --max-filesize 1M -A "NederRadio/$(jq -r .version "$BIN_DIR/../manifest.json")" -G --data-urlencode uuids@- "$DIRECTORY/json/stations/byuuid" |
+    jq -rs --slurpfile more "$MORE" '
+      (.[0] | map({key: .stationuuid, value: .url_resolved}) | from_entries) as $urls
+      | $more[0][] | [.name, ($urls[.uuid] | strings | select(test("^https?://[!-~]{1,2000}$"))) // ""] | join("\t")') ||
+    die 'cannot look up the stations at radio-browser.info, try again later'
+  mkdir -p "$OWN_DIR" || die "cannot create $OWN_DIR"
+  while IFS=$'\t' read -r name url; do
+    if [[ -e $OWN_DIR/$name || -e $OWN_DIR/$name.txt ]]; then
+      echo "already there: $name"
+    elif [[ -z $url ]]; then
+      echo "not found: $name"
+      failed=1
+    elif (set -C; printf '%s\n' "$url" >"$OWN_DIR/$name.txt"); then
+      ((added += 1))
+    else
+      failed=1
+    fi
+  done <<<"$reply"
+  echo "stations added to $OWN_DIR: $added"
+  return "$failed"
+}
+
+# --- Arguments
+
+command=${1:-}
+case $command in
+  play | volume | favorite) (($# == 2)) || { usage >&2; exit 2; } ;;
+  list | status | stop | toggle | next | prev | check | more) (($# == 1)) || { usage >&2; exit 2; } ;;
+  -h | --help) usage; exit ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+case $command in
+  list) load_stations; jq 'map(del(.entry))' <<<"$ALL"; exit ;;
+  check | more) "$command"; exit ;;
+esac
+
+# Everything else runs one at a time, status too: it never sees half a switch.
+mkdir -p "$RUN_DIR" || die "cannot create $RUN_DIR"
+exec 9>"$RUN_DIR/lock"
+flock -w 10 9 || die "another nederradio command is still busy"
+load_stations
+load_state
+
+case $command in
+  next) neighbour 1 ;;
+  prev) neighbour -1 ;;
+  *) "$@" ;;
+esac
