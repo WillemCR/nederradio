@@ -31,6 +31,8 @@ omarchy plugin update willemcr.nederradio
 omarchy plugin remove willemcr.nederradio
 ```
 
+After an update, run `omarchy restart shell`: until then the bar keeps using the old version. The radio plays on.
+
 Stop the radio before you disable or remove the plugin: the player is a process of its own, so that it survives a restart of the shell. If it is still playing afterwards, `pkill -f nederradio/mpv.sock` ends it.
 
 Removing the plugin leaves your settings in `~/.local/state/nederradio` and the stations you added in `~/.config/nederradio`.
