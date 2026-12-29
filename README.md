@@ -94,7 +94,7 @@ The station is under "My stations" the next time you open the popup, and works l
 
 You can look up addresses at [radio-browser.info](https://www.radio-browser.info).
 
-- The address starts with `http://` or `https://`, in small letters. It has to be the only line, apart from empty lines and lines that start with `#`. One file is one station.
+- The address starts with `http://` or `https://`, in small letters. It has to be the only line, apart from empty lines and lines that start with `#`. One file is one station, and at most 4 kB.
 - It has to be the stream itself. The address of a web page or of a playlist (`.m3u`, `.m3u8`, `.pls`) does not play. A `.m3u` or `.pls` file is text, and often has the address of the stream in it.
 
 ## Make your own station from music
@@ -124,8 +124,9 @@ It works like radio: you tune in somewhere halfway, and it goes on for ever, wit
 - The line `shuffle: tracks` in the text file mixes all tracks instead.
 - In the text file, a path can also be relative to the `NederRadio` folder. A folder that is missing is left out, and so is one on a network disk that does not answer within 8 seconds.
 - When a folder and a text file have the same name, the text file is the station.
+- Up to 500 folders and text files count, and up to about 100,000 tracks in a station.
 - Links inside the folders are not followed. Name the folder in a text file instead.
-- It plays mp3, flac, ogg, opus, m4a, m4b, aac, wma, wav, aiff, ape and wv. Files that are damaged or copy-protected are skipped.
+- It plays mp3, flac, ogg, opus, m4a, m4b, aac, wma, wav, aiff, ape and wv. Files that are damaged or copy-protected are skipped. When a disk stops answering, the station goes on with what it can still read, or stops with an error within about a minute. Start it again when the disk is back.
 
 Your files are only read, and nothing about them leaves your computer.
 

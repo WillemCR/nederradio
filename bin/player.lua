@@ -10,6 +10,7 @@ local STEADY = OWN and 1 or 10 -- seconds without a drop after which it counts a
 
 local url = mp.get_property("playlist/0/filename")
 local name = mp.get_property("force-media-title")
+local pid = require("mp.utils").getpid()
 local failed = false
 
 -- Going away on request (stop, a media key, logout) is not an error, so the note
@@ -20,9 +21,13 @@ end)
 mp.register_event("shutdown", function()
   if not failed then os.remove(CURRENT) end
 end)
+local watch
 local function give_up()
   failed = true
+  watch:kill() -- it asks mpv things, and would wait for the answer
   mp.command("quit")
+  -- mpv first waits for its files to close, and a dead disk never does that.
+  mp.add_timeout(2, function() os.execute("kill -KILL " .. pid) end)
 end
 mp.register_script_message("give-up", give_up)
 
@@ -33,7 +38,7 @@ mp.enable_messages("warn")
 mp.register_event("log-message", function(message)
   if message.text:find("Will reconnect", 1, true) then steady = 0 end
 end)
-mp.add_periodic_timer(1, function()
+watch = mp.add_periodic_timer(1, function()
   if mp.get_property_bool("pause") then
     steady, waiting = 0, 0
     return

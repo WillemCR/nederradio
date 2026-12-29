@@ -21,6 +21,7 @@ readonly SOCKET=$RUN_DIR/mpv.sock
 readonly CURRENT=$RUN_DIR/current # "<pid> <station id>" of the last started mpv
 readonly TRACKS=$RUN_DIR/tracks   # the files of an own station, for own.lua
 readonly OWN_DIR=$(xdg-user-dir MUSIC)/NederRadio
+readonly AT_MOST=500 # folders and text files with own stations, and favourites
 
 # For names and titles. Invisible formatting characters could reorder or hide text.
 readonly CLEAN='def clean: gsub("\\s+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "") | .[:200] | gsub("^ +| +$"; "");'
@@ -55,16 +56,17 @@ die() {
 # the type and then the name. A text file with one address and nothing else is a
 # stream, with a `url` like those in stations.json; every other own station has an
 # `entry` that points into OWN, because a file name need not be text that JSON can
-# hold.
+# hold. The limits are there because the widget holds all of it in memory: AT_MOST
+# entries, and a text file over 4 kB is not taken for an address.
 load_stations() {
   local entry text records=()
   local -x LC_ALL=C # or find does not match names that are not UTF-8
-  mapfile -d '' OWN < <(timeout -s KILL 3 find "$OWN_DIR/" -mindepth 1 -maxdepth 1 ! -name '.*' \
+  mapfile -d '' -n "$AT_MOST" OWN < <(timeout -s KILL 3 find "$OWN_DIR/" -mindepth 1 -maxdepth 1 ! -name '.*' \
     \( -type d -o -type f -iname '*.txt' \) -printf '%y%f\0' 2>/dev/null 9>&-)
   for entry in "${OWN[@]}"; do
     text=''
-    # A NUL byte ends the reading, and is not text: a second line refuses the file.
-    [[ $entry == f* ]] && IFS= read -rd '' -n 65536 text <"$OWN_DIR/${entry:1}" && text+=$'\n\1'
+    # A NUL byte or the limit ends the reading: then a second line refuses the file.
+    [[ $entry == f* ]] && IFS= read -rd '' -n 4097 text <"$OWN_DIR/${entry:1}" && text+=$'\n\1'
     records+=("$entry/$text")
   done 2>/dev/null
   # The empty ones at the end: jq drops an odd byte when little comes after it.
@@ -96,7 +98,7 @@ station() { # id, field; empty when there is no such station
 load_state() {
   local file=$STATE_FILE
   [[ -r $file ]] || file=/dev/null
-  STATE=$(jq -nc --slurpfile stations <(printf '%s' "$ALL") '
+  STATE=$(jq -nc --argjson most "$AT_MOST" --slurpfile stations <(printf '%s' "$ALL") '
     [$stations[0][].id] as $ids
     | def known: . as $id | any($ids[]; . == $id) or (type == "string" and test("^own-[a-z0-9-]{1,36}$"));
     (try input catch null) | if type == "object" then . else {} end
@@ -104,8 +106,8 @@ load_state() {
         last: (.last | if known then . else null end),
         volume: (.volume | if type == "number" and . >= 0 and . <= 100 then floor else 70 end),
         favorites: (.favorites | if type == "array" then . else [] end
-          | reduce .[] as $id ([]; if ($id | known) and (index([$id]) | not) then . + [$id] else . end))
-      }' "$file") || die "cannot read $STATE_FILE"
+          | reduce .[] as $id ([]; if ($id | known) and (index([$id]) | not) then . + [$id] else . end) | .[-$most:])
+      }' <(head -c 65536 "$file")) || die "cannot read $STATE_FILE"
 }
 
 # Also called when nothing changed: the widget watches this file to learn that
@@ -164,7 +166,8 @@ has_address() { # an entry of OWN
 }
 
 # Fills TRACKS; false when there is no music. A folder that is missing or does not
-# answer in time is left out.
+# answer in time is left out. own.lua holds the list in memory, so it is cut off at
+# 16 MB, which is over 100000 files.
 find_tracks() { # an entry of OWN
   local results shuffle=albums
   local -x LC_ALL=C
@@ -173,7 +176,7 @@ find_tracks() { # an entry of OWN
   export -f add_folder
   folders_of "$1" | timeout -s KILL 8 xargs -0 -r -n 2 -P 16 \
     bash -c 'add_folder "$@"' _ "$results" 2>/dev/null 9>&-
-  { printf '%s\0' "$shuffle"; for file in "$results"/*; do cat "$file"; printf '\0'; done; } >"$TRACKS" 2>/dev/null
+  { printf '%s\0' "$shuffle"; for file in "$results"/*; do cat "$file"; printf '\0'; done; } 2>/dev/null | head -c 16M >"$TRACKS"
   rm -rf "$results"
   grep -zq '^[sfj]/' "$TRACKS"
 }
@@ -182,7 +185,7 @@ find_tracks() { # an entry of OWN
 
 read_current() {
   PID='' STATION=''
-  [[ -r $CURRENT ]] && read -r PID STATION <"$CURRENT"
+  [[ -r $CURRENT ]] && read -r -n 64 PID STATION <"$CURRENT"
 }
 
 # The pid may have been reused since, so look for our socket in its arguments.
@@ -191,7 +194,7 @@ player_alive() {
 } 2>/dev/null
 
 ask_player() { # JSON commands on stdin, replies on stdout
-  timeout 2 socat -t 1 - "UNIX-CONNECT:$SOCKET" 2>/dev/null
+  timeout 2 socat -t 1 - "UNIX-CONNECT:$SOCKET" 2>/dev/null | head -c 65536
 }
 
 stop_player() {
@@ -352,7 +355,8 @@ volume() { # N, +N or -N
 
 favorite() { # id
   [[ -n $(station "$1" name) ]] || die "unknown station: $1"
-  save_state 'if .favorites | index([$id]) then .favorites -= [$id] else .favorites += [$id] end' --arg id "$1"
+  save_state 'if .favorites | index([$id]) then .favorites -= [$id] else .favorites = (.favorites + [$id])[-$most:] end' \
+    --arg id "$1" --argjson most "$AT_MOST"
 }
 
 check_station() { # id, url

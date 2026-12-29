@@ -142,7 +142,9 @@ Item {
 
   // A process that reports once when it is over, with its output only when it
   // succeeded. Exit and end of output arrive in either order. `timeout` ends a
-  // command that hangs and turns one that cannot start into an exit code.
+  // command that hangs and turns one that cannot start into an exit code. `head`
+  // keeps output without end out of the shell, and one byte more is a failure. The
+  // longest list of own stations is 2.4 MB.
   component Command: Process {
     id: command
     property bool busy: false
@@ -154,7 +156,7 @@ Item {
     function start(argv) {
       busy = true
       ended = outputRead = false
-      command.command = ["timeout", "-k", "1", String(radio.patience)].concat(argv)
+      command.command = ["bash", "-c", "set -o pipefail; timeout -k 1 \"$@\" | { head -c 3M; ! read -rd '' -n 1; }", "bash", String(radio.patience)].concat(argv)
       running = true
     }
     // Deferred: the process still counts as running while it signals its exit.

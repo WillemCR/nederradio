@@ -19,6 +19,7 @@ case $1 in
   volume) sleep 0.1; change --argjson volume "$2" '.volume = $volume' ;;
   favorite) change --arg id "$2" '.favorites |= if index($id) then . - [$id] else . + [$id] end' ;;
   hang) sleep 60 ;; # not a real command
+  flood) head -c "$2" /dev/zero ;; # not a real command
   test-set) change --argjson new "$2" '. + $new' ;; # not a real command
   *) exit 2 ;;
 esac

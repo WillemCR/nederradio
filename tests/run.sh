@@ -8,7 +8,7 @@ trap 'rm -rf "$logs"' EXIT
 declare -A jobs=()
 ./files.sh >"$logs/files" 2>&1 &
 jobs[files]=$!
-for name in cli streams own address more mpris; do
+for name in cli streams own address more limits mpris; do
   ./$name.sh >"$logs/$name" 2>&1 &
   jobs[$name]=$!
 done

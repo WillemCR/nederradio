@@ -1,4 +1,4 @@
-# Sourced by cli.sh, streams.sh, own.sh, address.sh, more.sh and mpris.sh: bin/nederradio on local streams. Silent
+# Sourced by cli.sh, streams.sh, own.sh, address.sh, more.sh, limits.sh and mpris.sh: bin/nederradio on local streams. Silent
 # (--ao=null), off the session bus, and with its own state and runtime
 # directories, so a radio that is already playing is left alone.
 # Needs ffmpeg and python3 on top of what nederradio itself needs.

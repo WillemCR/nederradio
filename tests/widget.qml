@@ -204,6 +204,13 @@ ShellRoot {
       is("a command that hangs is ended, and the next one runs", function() { return called("volume 35") === 1 && radio.status.volume === 35 })
       is("and it is told", function() { return radio.commandFailed })
       radio.patience = 15
+      radio.send(["flood", String(3 * 1024 * 1024)])
+      radio.changeVolume(34)
+      is("3 MB of output is fine", function() { return called("volume 34") === 1 && !radio.commandFailed })
+      radio.send(["flood", String(3 * 1024 * 1024 + 1)])
+      is("one byte more is refused", function() { return called("flood 3145729") === 1 && radio.commandFailed && !radio.statusOutdated })
+      radio.changeVolume(36)
+      is("and the next command runs", function() { return called("volume 36") === 1 && !radio.commandFailed })
 
       keyClick(Qt.Key_Escape)
       verify(!widget.opened, "Escape closes")
